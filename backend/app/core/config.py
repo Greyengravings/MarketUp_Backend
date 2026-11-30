@@ -1,3 +1,4 @@
+
 from pydantic_settings import BaseSettings
 
 
@@ -11,10 +12,14 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 30
 
-    # AI
+    # AI - Gemini
     api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
     gemini_image_model: str = "gemini-nano-banana-2.1"
+
+    # AI - Colab SDXL Turbo
+    colab_image_api_url: str = ""
+    colab_image_api_secret: str = ""
 
     class Config:
         env_file = ".env"

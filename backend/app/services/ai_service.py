@@ -1,4 +1,5 @@
 
+import base64
 import json
 import logging
 import re
@@ -16,9 +17,6 @@ logger = logging.getLogger(__name__)
 
 GEMINI_API_URL = (
     "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-)
-GEMINI_INTERACTIONS_API_URL = (
-    "https://generativelanguage.googleapis.com/v1beta/interactions"
 )
 
 SYSTEM_PROMPT = """You are MarketUp's AI social media copywriter for small Indian businesses.
@@ -51,16 +49,12 @@ def _call_gemini(
     body: dict,
     api_key: str,
     timeout: int,
-    api_revision: str | None = None,
     max_attempts: int = 1,
 ) -> dict:
     headers = {
         "Content-Type": "application/json",
         "x-goog-api-key": api_key,
     }
-
-    if api_revision:
-        headers["Api-Revision"] = api_revision
 
     for attempt in range(max_attempts):
         gemini_request = Request(
@@ -118,6 +112,80 @@ def _call_gemini(
     raise GeminiAPIError("Gemini request failed after all attempts.")
 
 
+def _call_colab_image(prompt: str) -> str:
+    api_url = settings.colab_image_api_url.strip().rstrip("/")
+    api_secret = settings.colab_image_api_secret.strip()
+
+    if not api_url or not api_secret:
+        raise GeminiAPIError(
+            "Colab image generation is not configured on the server."
+        )
+
+    body = {
+        "prompt": (
+            "Create one polished, square social media image based on this "
+            "art direction. Use the business brand colors and visual identity. "
+            "Create a professional, realistic, high-quality image. "
+            "Do not add text, captions, watermarks, or logos:\n\n"
+            f"{prompt.strip()}"
+        ),
+        "steps": 4,
+    }
+
+    image_request = Request(
+        f"{api_url}/generate",
+        data=json.dumps(body).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_secret}",
+        },
+        method="POST",
+    )
+
+    logger.info("Sending image-generation request to Colab SDXL Turbo")
+
+    try:
+        with urlopen(image_request, timeout=180) as response:
+            image_bytes = response.read()
+            mime_type = response.headers.get("Content-Type", "")
+
+        if not mime_type.startswith("image/"):
+            raise GeminiAPIError(
+                "Colab returned an invalid image response."
+            )
+
+        encoded_image = base64.b64encode(image_bytes).decode("utf-8")
+
+        logger.info(
+            "Colab generated image successfully (mime_type=%s, bytes=%s)",
+            mime_type,
+            len(image_bytes),
+        )
+
+        return f"data:{mime_type};base64,{encoded_image}"
+
+    except HTTPError as exc:
+        error_body = exc.read().decode("utf-8", errors="replace")[:500]
+
+        logger.error(
+            "Colab image request failed (http_status=%s, response=%s)",
+            exc.code,
+            error_body,
+        )
+
+        raise GeminiAPIError(
+            f"Colab image generation failed with HTTP status {exc.code}.",
+            status_code=exc.code,
+        ) from exc
+
+    except (URLError, TimeoutError) as exc:
+        logger.error("Could not connect to Colab image API: %s", exc)
+
+        raise GeminiAPIError(
+            "Could not connect to the Colab image-generation server."
+        ) from exc
+
+
 def _parse_post_json(raw_text: str) -> dict:
     cleaned = raw_text.strip()
 
@@ -157,79 +225,6 @@ def _parse_post_json(raw_text: str) -> dict:
         len(raw_text),
     )
     raise GeminiAPIError("Gemini returned malformed post content.")
-
-
-def _extract_generated_image(response_data: dict) -> str:
-    status = response_data.get("status")
-
-    if status not in (None, "completed"):
-        raise GeminiAPIError(
-            f"Gemini image generation did not complete (status: {status})."
-        )
-
-    content_items = []
-
-    for step in response_data.get("steps") or []:
-        if not isinstance(step, dict):
-            continue
-
-        step_content = step.get("content")
-
-        if isinstance(step_content, list):
-            content_items.extend(step_content)
-
-    output_image = response_data.get("output_image")
-
-    if isinstance(output_image, dict):
-        content_items.append(output_image)
-
-    for item in content_items:
-        if not isinstance(item, dict):
-            continue
-
-        inline_data = (
-            item.get("inline_data")
-            or item.get("inlineData")
-            or {}
-        )
-
-        if not isinstance(inline_data, dict):
-            inline_data = {}
-
-        image_data = (
-            item.get("data")
-            or inline_data.get("data")
-        )
-
-        mime_type = (
-            item.get("mime_type")
-            or item.get("mimeType")
-            or inline_data.get("mime_type")
-            or inline_data.get("mimeType")
-        )
-
-        if (
-            isinstance(image_data, str)
-            and image_data
-            and isinstance(mime_type, str)
-            and mime_type.startswith("image/")
-        ):
-            logger.info(
-                "Gemini generated image successfully (mime_type=%s, base64_length=%s)",
-                mime_type,
-                len(image_data),
-            )
-            return f"data:{mime_type};base64,{image_data}"
-
-    logger.error(
-        "Gemini completed without recognizable image data. "
-        "Response keys: %s",
-        list(response_data.keys()),
-    )
-
-    raise GeminiAPIError(
-        "Gemini completed without returning image data."
-    )
 
 
 def _build_user_prompt(request: GenerateContentRequest) -> str:
@@ -283,7 +278,7 @@ def generate_post_content(
     request: GenerateContentRequest,
     api_key: Optional[str] = None,
 ) -> dict:
-    """Generate branded social media content and optionally a generated image."""
+    """Generate branded social media content and optionally an image."""
 
     provider_api_key = api_key or settings.api_key
 
@@ -393,40 +388,7 @@ def generate_post_content(
                 "Gemini response did not include an image prompt."
             )
 
-        image_request = {
-            "model": settings.gemini_image_model,
-            "input": (
-                "Create one polished, square social media image based on "
-                "this art direction. "
-                "Use the business brand colors and visual identity. "
-                "Create a professional, realistic, high-quality image. "
-                "Do not add text, captions, watermarks, or logos to the image itself:\n\n"
-                f"{image_prompt.strip()}"
-            ),
-            "response_format": {
-                "type": "image",
-                "mime_type": "image/jpeg",
-                "aspect_ratio": "1:1",
-                "image_size": "1K",
-            },
-            "store": False,
-        }
-
-        logger.info(
-            "Starting Gemini image generation (model=%s)",
-            settings.gemini_image_model,
-        )
-
-        image_response = _call_gemini(
-            GEMINI_INTERACTIONS_API_URL,
-            image_request,
-            provider_api_key,
-            timeout=150,
-            api_revision="2026-05-20",
-            max_attempts=2,
-        )
-
-        generated_image = _extract_generated_image(image_response)
+        generated_image = _call_colab_image(image_prompt)
 
     reel_idea = data.get("reel_idea", "")
 
