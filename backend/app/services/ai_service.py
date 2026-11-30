@@ -49,12 +49,14 @@ def _call_gemini(
     body: dict,
     api_key: str,
     timeout: int,
-    max_attempts: int = 1,
+    max_attempts: int = 3,
 ) -> dict:
     headers = {
         "Content-Type": "application/json",
         "x-goog-api-key": api_key,
     }
+
+    retryable_status_codes = (429, 500, 502, 503, 504)
 
     for attempt in range(max_attempts):
         gemini_request = Request(
@@ -70,11 +72,27 @@ def _call_gemini(
 
         except HTTPError as exc:
             error_body = exc.read().decode("utf-8", errors="replace")[:1000]
+
             logger.warning(
-                "Gemini request failed (http_status=%s, response=%s)",
+                "Gemini request failed (attempt=%s/%s, http_status=%s, response=%s)",
+                attempt + 1,
+                max_attempts,
                 exc.code,
                 error_body,
             )
+
+            if exc.code in retryable_status_codes and attempt + 1 < max_attempts:
+                delay = 2 ** (attempt + 1)
+
+                logger.info(
+                    "Retrying Gemini after HTTP %s in %s seconds",
+                    exc.code,
+                    delay,
+                )
+
+                time.sleep(delay)
+                continue
+
             raise GeminiAPIError(
                 f"Gemini API request failed with HTTP status {exc.code}.",
                 status_code=exc.code,
@@ -90,6 +108,7 @@ def _call_gemini(
 
             if attempt + 1 < max_attempts:
                 delay = 2 ** attempt
+
                 logger.info("Retrying Gemini request in %s seconds", delay)
                 time.sleep(delay)
                 continue
