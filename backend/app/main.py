@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.db import Base, engine
 from app.core.config import settings
-from app.routers import ai_content, auth, business
+from app.routers import ai_content, auth, business, meta_oauth, publishing, media_server
 
 Base.metadata.create_all(bind=engine)
 
@@ -27,6 +27,9 @@ app.add_middleware(
 app.include_router(auth.router)
 app.include_router(business.router)
 app.include_router(ai_content.router)
+app.include_router(meta_oauth.router)
+app.include_router(publishing.router)
+app.include_router(media_server.router)
 
 
 @app.get("/health")
