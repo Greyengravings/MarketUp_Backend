@@ -25,6 +25,16 @@ class RefreshRequest(BaseModel):
     refresh_token: str
 
 
+class AccountLinkChallengeResponse(BaseModel):
+    challenge_id: str
+
+
+class AccountLinkVerifyRequest(BaseModel):
+    challenge_id: str
+    email: EmailStr
+    password: str
+
+
 # ---------- Business ----------
 class BusinessCreate(BaseModel):
     business_name: str

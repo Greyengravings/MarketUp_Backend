@@ -12,6 +12,13 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 30
 
+    # AWS Cognito
+    cognito_issuer: str = "https://cognito-idp.ap-southeast-2.amazonaws.com/ap-southeast-2_OF9btlw6d"
+    cognito_region: str = "ap-southeast-2"
+    cognito_user_pool_id: str = "ap-southeast-2_OF9btlw6d"
+    cognito_client_id: str = "3sgl70i5v1fsvlp9qu1aa8it28"
+    account_link_secret: str = "CHANGE_ME_ACCOUNT_LINK_SECRET"
+
     # AI - Gemini
     api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
