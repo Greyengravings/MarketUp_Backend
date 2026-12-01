@@ -235,6 +235,48 @@ class TestCognitoAuth(unittest.TestCase):
             self.assertEqual(response.status_code, 401)
             self.assertIn("User not found or unlinked", response.json()["detail"])
 
+    @patch("app.routers.auth.cognito_verifier.fetch_user_info")
+    @patch("app.core.deps.cognito_verifier.verify_access_token")
+    def test_cognito_login_jit_provisioning(self, mock_verify, mock_user_info):
+        """Test JIT provisioning for a new Cognito user."""
+        mock_verify.return_value = {
+            "sub": "new-sub-abc",
+            "token_use": "access",
+            "client_id": settings.cognito_client_id,
+            "iss": settings.cognito_issuer,
+        }
+        mock_user_info.return_value = {
+            "sub": "new-sub-abc",
+            "email": "newuser@example.com",
+            "email_verified": True,
+        }
+        with patch("jose.jwt.get_unverified_header", return_value={"alg": "RS256"}):
+            response = self.client.post("/auth/cognito-login", headers={"Authorization": "Bearer mock-token"})
+            self.assertEqual(response.status_code, 200)
+            data = response.json()
+            self.assertEqual(data["status"], "provisioned")
+            self.assertIn("access_token", data)
+
+    @patch("app.routers.auth.cognito_verifier.fetch_user_info")
+    @patch("app.core.deps.cognito_verifier.verify_access_token")
+    def test_cognito_login_conflict_unlinked_account(self, mock_verify, mock_user_info):
+        """Test HTTP 409 ACCOUNT_LINK_REQUIRED when Cognito email matches an existing unlinked user."""
+        mock_verify.return_value = {
+            "sub": "another-sub-xyz",
+            "token_use": "access",
+            "client_id": settings.cognito_client_id,
+            "iss": settings.cognito_issuer,
+        }
+        mock_user_info.return_value = {
+            "sub": "another-sub-xyz",
+            "email": "testuser@example.com",
+            "email_verified": True,
+        }
+        with patch("jose.jwt.get_unverified_header", return_value={"alg": "RS256"}):
+            response = self.client.post("/auth/cognito-login", headers={"Authorization": "Bearer mock-token"})
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(response.json()["detail"]["error"], "ACCOUNT_LINK_REQUIRED")
+
     @patch("app.core.deps.cognito_verifier.verify_access_token")
     def test_successful_account_linking_and_audit(self, mock_verify):
         """Successful challenge generation and verification links cognito_sub and creates audit log."""
