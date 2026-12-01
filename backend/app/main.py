@@ -7,6 +7,7 @@ import urllib.error
 from urllib.parse import quote
 
 from fastapi import FastAPI, Header, HTTPException
+from sqlalchemy import inspect, text
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.db import Base, engine
@@ -36,6 +37,58 @@ app.include_router(media_server.router)
 def health():
     return {"status": "ok"}
 
+
+@app.get("/debug/database-check")
+def database_check(
+    x_diagnostic_token: str | None = Header(default=None)
+):
+    expected_token = os.getenv("DEBUG_DIAGNOSTIC_TOKEN", "")
+
+    if (
+        not expected_token
+        or not x_diagnostic_token
+        or not hmac.compare_digest(x_diagnostic_token, expected_token)
+    ):
+        raise HTTPException(status_code=404, detail="Not found")
+
+    try:
+        inspector = inspect(engine)
+        tables = inspector.get_table_names()
+
+        users_exists = "users" in tables
+        cognito_column_exists = False
+        users_count = None
+
+        if users_exists:
+            columns = [
+                column["name"]
+                for column in inspector.get_columns("users")
+            ]
+            cognito_column_exists = "cognito_sub" in columns
+
+            with engine.connect() as connection:
+                users_count = connection.execute(
+                    text("SELECT COUNT(*) FROM users")
+                ).scalar_one()
+
+        return {
+            "database_dialect": engine.dialect.name,
+            "users_table_exists": users_exists,
+            "users_count": users_count,
+            "cognito_sub_column_exists": cognito_column_exists,
+            "account_link_challenges_exists": (
+                "account_link_challenges" in tables
+            ),
+            "account_link_audits_exists": (
+                "account_link_audits" in tables
+            ),
+        }
+
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Database diagnostic failed"
+        )
 
 @app.get("/debug/gemini-check")
 def gemini_check(
