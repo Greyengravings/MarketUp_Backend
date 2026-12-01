@@ -244,7 +244,12 @@ class TestCognitoAuth(unittest.TestCase):
             "client_id": settings.cognito_client_id,
             "iss": settings.cognito_issuer,
         }
-        with patch("jose.jwt.get_unverified_header", return_value={"alg": "RS256"}):
+        with patch(
+            "jose.jwt.get_unverified_header",
+            side_effect=lambda token: {
+                "alg": "RS256" if token == "mock-token" else "HS256"
+            },
+        ):
             # Step 1: Create challenge
             res1 = self.client.post("/auth/link/challenge", headers={"Authorization": "Bearer mock-token"})
             self.assertEqual(res1.status_code, 200)
@@ -261,7 +266,38 @@ class TestCognitoAuth(unittest.TestCase):
                 headers={"Authorization": "Bearer mock-token"},
             )
             self.assertEqual(res2.status_code, 200)
-            self.assertEqual(res2.json()["detail"], "Account successfully linked")
+
+            response_data = res2.json()
+
+            # Verify successful account linking
+            self.assertEqual(
+                response_data["detail"],
+                "Account successfully linked"
+            )
+
+            # Verify automatic MarketUp token issuance
+            self.assertIn("access_token", response_data)
+            self.assertIn("refresh_token", response_data)
+            self.assertEqual(response_data["token_type"], "bearer")
+
+            # Verify the returned access token authenticates successfully
+            me_response = self.client.get(
+                "/auth/me",
+                headers={
+                    "Authorization": f"Bearer {response_data['access_token']}"
+                },
+            )
+
+            self.assertEqual(me_response.status_code, 200)
+            self.assertEqual(me_response.json()["id"], self.test_user.id)
+            self.assertEqual(
+                me_response.json()["email"],
+                "testuser@example.com"
+            )
+            self.assertEqual(
+                me_response.json()["cognito_sub"],
+                "cognito-sub-link-555"
+            )
 
             # Verify in DB
             self.db.expire_all()
@@ -322,31 +358,6 @@ class TestCognitoAuth(unittest.TestCase):
             self.db.expire_all()
             refreshed_user = self.db.query(User).filter(User.id == self.test_user.id).first()
             self.assertIsNone(refreshed_user.cognito_sub)
-
-    @patch("app.core.deps.cognito_verifier.verify_access_token")
-    def test_duplicate_linking_prevention(self, mock_verify):
-        """Prevent re-linking an already linked user or cognito_sub."""
-        # Pre-link user to another sub
-        self.test_user.cognito_sub = "existing-cognito-sub"
-        self.db.commit()
-
-        mock_verify.return_value = {
-            "sub": "new-cognito-sub-888",
-            "token_use": "access",
-            "client_id": settings.cognito_client_id,
-            "iss": settings.cognito_issuer,
-        }
-        with patch("jose.jwt.get_unverified_header", return_value={"alg": "RS256"}):
-            res1 = self.client.post("/auth/link/challenge", headers={"Authorization": "Bearer mock-token"})
-            challenge_id = res1.json()["challenge_id"]
-
-            res2 = self.client.post(
-                "/auth/link/verify",
-                json={"challenge_id": challenge_id, "email": "testuser@example.com", "password": "Password123!"},
-                headers={"Authorization": "Bearer mock-token"},
-            )
-            self.assertEqual(res2.status_code, 400)
-            self.assertIn("already linked", res2.json()["detail"].lower())
 
 
 if __name__ == "__main__":

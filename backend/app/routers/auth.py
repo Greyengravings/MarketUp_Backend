@@ -186,6 +186,7 @@ def verify_and_link_account(
             log_db.close()
         raise HTTPException(status_code=400, detail="Account already linked or unable to link")
 
+
     # Step 4: Atomic success execution
     try:
         challenge_stmt = (
@@ -213,13 +214,36 @@ def verify_and_link_account(
 
         if res_challenge.rowcount != 1 or res_user.rowcount != 1:
             db.rollback()
-            raise HTTPException(status_code=400, detail="Authentication failed or challenge expired")
+            raise HTTPException(
+                status_code=400,
+                detail="Authentication failed or challenge expired",
+            )
 
-        db.add(AccountLinkAudit(user_id=user.id, cognito_sub=cognito_sub, status="SUCCESS", ip_address=client_ip))
+        db.add(
+            AccountLinkAudit(
+                user_id=user.id,
+                cognito_sub=cognito_sub,
+                status="SUCCESS",
+                ip_address=client_ip,
+            )
+        )
+
+        # Commit the account link before issuing tokens.
         db.commit()
-
-        return {"detail": "Account successfully linked"}
 
     except Exception:
         db.rollback()
-        raise HTTPException(status_code=400, detail="Authentication failed or challenge expired")
+        raise HTTPException(
+            status_code=400,
+            detail="Authentication failed or challenge expired",
+        )
+
+    # Step 5: Automatically authenticate the linked MarketUp account.
+    tokens = _issue_tokens(user.id)
+
+    return {
+        "detail": "Account successfully linked",
+        "access_token": tokens.access_token,
+        "refresh_token": tokens.refresh_token,
+        "token_type": tokens.token_type,
+    }
