@@ -25,6 +25,13 @@ class RefreshRequest(BaseModel):
     refresh_token: str
 
 
+class CognitoLoginResponse(BaseModel):
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"
+    status: str
+
+
 class AccountLinkChallengeResponse(BaseModel):
     challenge_id: str
 

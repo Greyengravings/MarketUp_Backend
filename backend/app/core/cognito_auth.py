@@ -105,5 +105,19 @@ class CognitoVerifier:
         except Exception as e:
             raise CognitoAuthError(f"Unexpected token verification failure: {e}") from e
 
+    def fetch_user_info(self, access_token: str) -> Dict[str, Any]:
+        user_info_url = f"{settings.cognito_domain.rstrip('/')}/oauth2/userInfo"
+        req = urllib.request.Request(
+            user_info_url,
+            headers={"Authorization": f"Bearer {access_token}"},
+            method="GET"
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                data = json.loads(resp.read().decode())
+                return data
+        except Exception as e:
+            raise CognitoAuthError(f"Failed to fetch user info from Cognito: {e}") from e
+
 
 cognito_verifier = CognitoVerifier()

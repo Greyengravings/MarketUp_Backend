@@ -277,6 +277,52 @@ class TestCognitoAuth(unittest.TestCase):
             self.assertEqual(response.status_code, 409)
             self.assertEqual(response.json()["detail"]["error"], "ACCOUNT_LINK_REQUIRED")
 
+    def test_production_secret_validation_independent_rejections(self):
+        """Verify production secret validation independently rejects missing, empty, or placeholder secrets."""
+        from app.core.config import Settings
+        # 1. Both secrets omitted in production (take default placeholders)
+        with self.assertRaises(ValueError):
+            Settings(environment="production")
+
+        # 2. jwt_secret_key omitted / empty / placeholder in production while account_link_secret is valid
+        with self.assertRaises(ValueError):
+            Settings(environment="production", account_link_secret="secure-link-secret")
+        with self.assertRaises(ValueError):
+            Settings(environment="production", jwt_secret_key="", account_link_secret="secure-link-secret")
+        with self.assertRaises(ValueError):
+            Settings(environment="production", jwt_secret_key="   ", account_link_secret="secure-link-secret")
+        with self.assertRaises(ValueError):
+            Settings(environment="production", jwt_secret_key="CHANGE_ME_IN_PRODUCTION", account_link_secret="secure-link-secret")
+
+        # 3. account_link_secret omitted / empty / placeholder in production while jwt_secret_key is valid
+        with self.assertRaises(ValueError):
+            Settings(environment="production", jwt_secret_key="secure-jwt-secret")
+        with self.assertRaises(ValueError):
+            Settings(environment="production", jwt_secret_key="secure-jwt-secret", account_link_secret="")
+        with self.assertRaises(ValueError):
+            Settings(environment="production", jwt_secret_key="secure-jwt-secret", account_link_secret="   ")
+        with self.assertRaises(ValueError):
+            Settings(environment="production", jwt_secret_key="secure-jwt-secret", account_link_secret="CHANGE_ME_ACCOUNT_LINK_SECRET")
+
+        # 4. RENDER=true detection works without ENVIRONMENT (both secrets omitted / placeholders)
+        with patch.dict("os.environ", {"RENDER": "true"}, clear=True):
+            from app.core.config import Settings
+            with self.assertRaises(ValueError):
+                Settings(_env_file=None)
+            with self.assertRaises(ValueError):
+                Settings(_env_file=None, jwt_secret_key="secure-jwt-secret")
+
+    def test_local_secret_validation_accepts_placeholders(self):
+        """Verify local development accepts placeholder secrets (both passed or omitted)."""
+        with patch.dict("os.environ", {"RENDER": ""}):
+            from app.core.config import Settings
+            s1 = Settings(_env_file=None, environment="development", jwt_secret_key="CHANGE_ME_IN_PRODUCTION", account_link_secret="CHANGE_ME_ACCOUNT_LINK_SECRET")
+            self.assertEqual(s1.jwt_secret_key, "CHANGE_ME_IN_PRODUCTION")
+            self.assertEqual(s1.account_link_secret, "CHANGE_ME_ACCOUNT_LINK_SECRET")
+
+            s2 = Settings(_env_file=None, environment="development")
+            self.assertEqual(s2.jwt_secret_key, "CHANGE_ME_IN_PRODUCTION")
+
     @patch("app.core.deps.cognito_verifier.verify_access_token")
     def test_successful_account_linking_and_audit(self, mock_verify):
         """Successful challenge generation and verification links cognito_sub and creates audit log."""
